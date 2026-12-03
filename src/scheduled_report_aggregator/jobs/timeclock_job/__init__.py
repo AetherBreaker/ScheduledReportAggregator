@@ -701,7 +701,7 @@ if __name__ == "__main__":
 
   # job.get_allotted_hours([date(2026, 7, 26)])
 
-  asyncio.run(job.main_job(shift=timedelta(weeks=-1)))
+  asyncio.run(job.main_job())
   # inp_file = CWD / "example files" / "Automated-Schedule-Report_2026-07-07_12-00-28.csv"
 
   # asyncio.run(job.test_job_specific_file(inp_file))

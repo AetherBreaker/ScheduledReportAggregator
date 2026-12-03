@@ -247,3 +247,5 @@ timeclock_playground/
 *.jsonl
 *.key
 *.sql
+/New folder
+/scan data
