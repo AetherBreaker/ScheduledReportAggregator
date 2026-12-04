@@ -10,6 +10,7 @@ if __name__ == "__main__":
 from asyncio import StreamReader, create_subprocess_exec
 from asyncio.tasks import create_task, gather
 from atexit import register
+from collections import Counter
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from io import StringIO
@@ -44,6 +45,7 @@ from scheduled_report_aggregator.jobs.timeclock_job.allotted_hours_model import 
 
 if TYPE_CHECKING:
   # Standard library imports
+  from collections.abc import Sequence
   from re import Pattern
   from types import TracebackType
 
@@ -140,6 +142,27 @@ EMPLOYEE_INFO_EXPECTED_COLUMNS = (
 class ManifestEntry(NamedTuple):
   csv: Path
   pdf: Path
+
+
+class RejectedEntry(NamedTuple):
+  """An entry timeclock_entry_processor left out of every week, with the report's own text for its times."""
+
+  store_number: StoreNum | None
+  employee: str
+  in_time: str
+  out_time: str
+  time_worked: str
+  reasons: tuple[str, ...]
+
+
+class ProcessorOutput(NamedTuple):
+  weeks: dict[StoreNum, dict[date, ManifestEntry]]
+  rejected: list[RejectedEntry]
+
+
+class ScheduleReport(NamedTuple):
+  path: Path
+  week_ending: date  # Sunday ending the Monday-Sunday week the report covers
 
 
 class OverUnderEntry(NamedTuple):
@@ -268,25 +291,31 @@ class TimeclockJob(JobBase):
   async def main_job(self, shift: timedelta | None = None) -> None:
     logger.info("TimeclockJob starting")
     next_report = await self.get_next_timeclock_report(shift)
-    logger.info("Schedule report acquired: %s", next_report.name)
+    logger.info("Schedule report acquired: %s (week ending %s)", next_report.path.name, next_report.week_ending)
 
-    manifest_data = await self.run_processor(next_report)
-    store_count = len(manifest_data)
-    week_count = sum(len(weeks) for weeks in manifest_data.values())
-    logger.info("Processor complete: %d store(s), %d week(s) total", store_count, week_count)
+    manifest_data = await self.run_processor(next_report.path, next_report.week_ending)
+    store_count = len(manifest_data.weeks)
+    week_count = sum(len(weeks) for weeks in manifest_data.weeks.values())
+    logger.info(
+      "Processor complete: %d store(s), %d week(s) total, %d entr(ies) set aside", store_count, week_count, len(manifest_data.rejected)
+    )
 
-    overunder_data = self.calculate_overunder_hours(manifest_data)
+    overunder_data = self.calculate_overunder_hours(manifest_data.weeks)
     logger.info("Over/under calculation complete: %d result(s)", len(overunder_data))
 
-    self.send_results(overunder_data)
+    self.send_results(overunder_data, manifest_data.rejected)
     logger.info("TimeclockJob finished")
 
-  async def get_next_timeclock_report(self, shift: timedelta | None = None) -> Path:
+  async def get_next_timeclock_report(self, shift: timedelta | None = None) -> ScheduleReport:
     """Download the targeted week's newest schedule report from SFTP, rescheduling if none exists yet.
 
     The targeted week is the current Sunday-Saturday week, offset by `shift` when given (testing, or
     rerunning a previous week). Candidates are filtered by the generation timestamp in the filename
     *before* taking the newest, so a shifted run is never blinded by newer files from other weeks.
+
+    The report covers the Monday-Sunday week before the one it was generated in (the vendor sends
+    it the following Tuesday; manual re-sends come later that week), so its week ends on the last
+    Sunday strictly before the generation date.
     """
     now = today(tzinfo=SETTINGS.tz)
     if shift is not None:
@@ -322,7 +351,7 @@ class TimeclockJob(JobBase):
           ftp.download_file(remote_file.as_posix(), f.write)
 
         logger.debug("Report downloaded to %s", local_file)
-        return local_file
+        return ScheduleReport(path=local_file, week_ending=timestamp.date() - timedelta(days=timestamp.weekday() + 1))
 
       else:
         raise CanRescheduleJobError(
@@ -331,8 +360,12 @@ class TimeclockJob(JobBase):
           count_error=False,
         ) from None
 
-  async def run_processor(self, csv_file: Path) -> dict[StoreNum, dict[date, ManifestEntry]]:
-    """Run timeclock_entry_processor as a subprocess on the CSV and load the manifest it writes."""
+  async def run_processor(self, csv_file: Path, week_ending: date | None = None) -> ProcessorOutput:
+    """Run timeclock_entry_processor as a subprocess on the CSV and load the manifest it writes.
+
+    With `week_ending`, the processor sets aside any entry clocked in outside that Monday-Sunday week,
+    so a mis-dated entry can't make `calculate_overunder_hours` ask for a sheet tab that doesn't exist.
+    """
     logger.info("Running timeclock_entry_processor on %s", csv_file.name)
 
     self.manifest_path.touch(exist_ok=True)
@@ -351,6 +384,8 @@ class TimeclockJob(JobBase):
       str(self.output_folder),
       key.hex(),
     ]
+    if week_ending is not None:
+      exec_args += ["--week-ending", week_ending.isoformat()]
 
     logger.debug("Launching queue manager for logging")
 
@@ -390,21 +425,24 @@ class TimeclockJob(JobBase):
 
     return self.load_manifest(self.manifest_path)
 
-  def load_manifest(self, manifest_path: Path) -> dict[StoreNum, dict[date, ManifestEntry]]:
-    """Parse the processor's manifest JSON into per-store, per-week output file entries."""
+  @staticmethod
+  def load_manifest(manifest_path: Path) -> ProcessorOutput:
+    """Parse the processor's manifest JSON into per-store, per-week output files and the entries it set aside."""
     # ensure that manifest file was created and has content
     if not manifest_path.exists() or manifest_path.stat().st_size == 0:
       raise RuntimeError(f"Expected manifest file at {manifest_path} was not created or is empty after processing")
 
-    manifest_data = {}
-
     with manifest_path.open("r") as f:
-      for store, weeks in load(f).items():
-        manifest_data[int(store)] = {
-          date.fromisoformat(week): ManifestEntry(csv=Path(entry["csv"]), pdf=Path(entry["pdf"])) for week, entry in weeks.items()
-        }
+      manifest = load(f)
 
-    return manifest_data
+    weeks = {
+      int(store): {
+        date.fromisoformat(week): ManifestEntry(csv=Path(entry["csv"]), pdf=Path(entry["pdf"])) for week, entry in store_weeks.items()
+      }
+      for store, store_weeks in manifest["stores"].items()
+    }
+    rejected = [RejectedEntry(**{**entry, "reasons": tuple(entry["reasons"])}) for entry in manifest["rejected_entries"]]
+    return ProcessorOutput(weeks=weeks, rejected=rejected)
 
   def get_allotted_hours[Date_T: date](self, week_ending_dates: list[Date_T]) -> dict[Date_T, dict[StoreNum, StoreHoursData]]:
     """Fetch each week's per-store allotted and training hours from the Google Sheet tabs."""
@@ -487,6 +525,8 @@ class TimeclockJob(JobBase):
     """Compare each store-week's worked hours against its allotment, yielding over/under entries."""
     overunder_data: set[OverUnderEntry] = set()
     logger.debug("Calculating over/under hours for %d store(s)", len(weeks_data))
+    if not weeks_data:  # every entry was set aside
+      return overunder_data
 
     dt_min = min(week for weeks in weeks_data.values() for week in weeks)
     dt_max = max(week for weeks in weeks_data.values() for week in weeks)
@@ -564,10 +604,41 @@ class TimeclockJob(JobBase):
   MAX_ALLOWED_OVER_HOURS = Decimal(1)
   MAX_ALLOWED_UNDER_HOURS = Decimal(-10)
 
-  def send_results(self, overunder_data: set[OverUnderEntry]):
-    """Email an alert (with the store's PDF/CSV attached) for each store-week outside tolerance."""
+  def send_results(self, overunder_data: set[OverUnderEntry], rejected_entries: Sequence[RejectedEntry] = ()):
+    """Email an alert (with the store's PDF/CSV attached) for each store-week outside tolerance.
+
+    Entries the processor set aside get one email of their own, listed as the timeclock system shows
+    them so someone can correct them there; each affected store's alert says its hours are missing them.
+    """
     logger.info("Preparing over/under alert emails")
     emails_to_send = []
+
+    assert isinstance(SETTINGS.alerts_email, str), "SETTINGS.alerts_email must be a string"
+    rejected_per_store = Counter(entry.store_number for entry in rejected_entries)
+    if rejected_entries:
+      logger.warning("%d timeclock entr(ies) were set aside by the processor", len(rejected_entries))
+      listing = "\n\n".join(
+        f"{'Unknown store' if e.store_number is None else f'SFT{e.store_number:0>3}'} - {e.employee}\n"
+        f"  In: {e.in_time}\n"
+        f"  Out: {e.out_time}\n"
+        f"  Time Worked: {e.time_worked}\n"
+        f"  Problem: {'; '.join(e.reasons)}"
+        for e in rejected_entries
+      )
+      emails_to_send.append(
+        prepare_email_message(
+          EmailMessageParts(
+            subject=f"Timeclock entries left out of the over/under hours report ({len(rejected_entries)})",
+            body=(
+              "These timeclock entries were left out of the hours used for this week's over/under alerts, because their "
+              "times or hours can't be right. Please correct them in the timeclock system.\n\n"
+              f"{listing}\n"
+            ),
+            from_addr=("SFT Bot", None, None, SETTINGS.alerts_email),
+            to_addrs=self.email_recipients,
+          )
+        )
+      )
 
     for store, week_ending, allotted_hours, worked_hours, over_under_hours, training_hrs, pdf_path, csv_path in sorted(
       overunder_data,
@@ -588,8 +659,12 @@ class TimeclockJob(JobBase):
         f"  Training Hours used: {training_hrs}\n"
         f"  {over_under_str} Hours: {abs(over_under_hours)}\n"
       )
+      if left_out := rejected_per_store[store]:
+        message += (
+          f"\nNote: {left_out} timeclock {'entry was' if left_out == 1 else 'entries were'} left out of these hours as invalid; "
+          "see the separate 'Timeclock entries left out' email.\n"
+        )
 
-      assert isinstance(SETTINGS.alerts_email, str), "SETTINGS.alerts_email must be a string"
       emails_to_send.append(
         prepare_email_message(
           EmailMessageParts(
@@ -642,35 +717,39 @@ class TimeclockJob(JobBase):
 
     return child_env
 
-  async def test_job_specific_file(self, file: Path) -> None:
+  async def test_job_specific_file(self, file: Path, week_ending: date | None = None) -> None:
     """Manually run the full pipeline on a specific local CSV (debug/testing helper)."""
     logger.info("TimeclockJob starting")
     logger.info("TimeclockJob starting with file: %s", file.name)
 
-    manifest_data = await self.run_processor(file)
+    manifest_data = await self.run_processor(file, week_ending)
 
-    store_count = len(manifest_data)
-    week_count = sum(len(weeks) for weeks in manifest_data.values())
-    logger.info("Processor complete: %d store(s), %d week(s) total", store_count, week_count)
+    store_count = len(manifest_data.weeks)
+    week_count = sum(len(weeks) for weeks in manifest_data.weeks.values())
+    logger.info(
+      "Processor complete: %d store(s), %d week(s) total, %d entr(ies) set aside", store_count, week_count, len(manifest_data.rejected)
+    )
 
-    overunder_data = self.calculate_overunder_hours(manifest_data)
+    overunder_data = self.calculate_overunder_hours(manifest_data.weeks)
     logger.info("Over/under calculation complete: %d result(s)", len(overunder_data))
 
-    self.send_results(overunder_data)
+    self.send_results(overunder_data, manifest_data.rejected)
     logger.info("TimeclockJob finished")
 
   def test_last_run(self, manifest_path: Path = CWD / "manifest.json") -> None:
     """Re-run the over/under calculation from an existing manifest (debug/testing helper)."""
     manifest_data = self.load_manifest(manifest_path)
 
-    store_count = len(manifest_data)
-    week_count = sum(len(weeks) for weeks in manifest_data.values())
-    logger.info("Processor complete: %d store(s), %d week(s) total", store_count, week_count)
+    store_count = len(manifest_data.weeks)
+    week_count = sum(len(weeks) for weeks in manifest_data.weeks.values())
+    logger.info(
+      "Processor complete: %d store(s), %d week(s) total, %d entr(ies) set aside", store_count, week_count, len(manifest_data.rejected)
+    )
 
-    overunder_data = self.calculate_overunder_hours(manifest_data)
+    overunder_data = self.calculate_overunder_hours(manifest_data.weeks)
     logger.info("Over/under calculation complete: %d result(s)", len(overunder_data))
 
-    self.send_results(overunder_data)
+    self.send_results(overunder_data, manifest_data.rejected)
     logger.info("TimeclockJob finished")
 
 
