@@ -1382,7 +1382,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.14.1" },
     { name = "python-dateutil", specifier = ">=2.9.0.post0" },
     { name = "rich", specifier = ">=15.0.0" },
-    { name = "timeclock-entry-processor", specifier = ">=2.0.0", index = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+simple" },
+    { name = "timeclock-entry-processor", specifier = ">=3.0.0", index = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+simple" },
 ]
 
 [package.metadata.requires-dev]
@@ -1432,7 +1432,7 @@ wheels = [
 
 [[package]]
 name = "timeclock-entry-processor"
-version = "2.0.0"
+version = "3.0.0"
 source = { registry = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+simple" }
 dependencies = [
     { name = "aeth-ext", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
@@ -1447,9 +1447,9 @@ dependencies = [
     { name = "uvloop", marker = "sys_platform == 'linux'" },
     { name = "winloop", marker = "sys_platform == 'win32'" },
 ]
-sdist = { url = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+f/66e/9e6bae326bcc8/timeclock_entry_processor-2.0.0.tar.gz", hash = "sha256:66e9e6bae326bcc8b7d198745d027a059e2a76f198554e004a5a2338e423c462" }
+sdist = { url = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+f/c84/3d23077e0f49e/timeclock_entry_processor-3.0.0.tar.gz", hash = "sha256:c843d23077e0f49e5514c7330a225c9ad986e52f21524273cc9866ec1be26d85" }
 wheels = [
-    { url = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+f/62e/babd4c9e99818/timeclock_entry_processor-2.0.0-py3-none-any.whl", hash = "sha256:62ebabd4c9e99818dc24a943e13a66f3c1882f08937d3eca18730581a02cb691" },
+    { url = "https://pypi.sweetfiretobacco.com/jacob.ogden/internal/+f/0cb/ad632405070f1/timeclock_entry_processor-3.0.0-py3-none-any.whl", hash = "sha256:0cbad632405070f14d89ff63645651734d5fa2ab9456528e3b63f8cfa03626b6" },
 ]
 
 [[package]]

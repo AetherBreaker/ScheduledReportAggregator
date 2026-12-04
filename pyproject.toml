@@ -14,7 +14,7 @@
     "pydantic-settings>=2.14.1",
     "python-dateutil>=2.9.0.post0",
     "rich>=15.0.0",
-    "timeclock-entry-processor>=2.0.0",
+    "timeclock-entry-processor>=3.0.0",
   ]                                                # setup-project added: "devkit-container"
 
   [project.scripts]
