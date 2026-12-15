@@ -1,23 +1,79 @@
-"""Which warehouse item categories each state's return reports, from the bundled `tax_depts.json`."""
+"""Which warehouse item categories each state's return reports."""
 
 # Standard library imports
-import json
-from functools import cache
-from importlib.resources import files
+from typing import Final
 
-__all__ = ["reported_categories"]
+__all__ = ["REPORTED_CATEGORIES", "reported_categories"]
 
-
-@cache
-def _tax_depts() -> dict[str, tuple[str, ...]]:
-  raw = files("scheduled_report_aggregator.jobs.taxes_job").joinpath("tax_depts.json").read_text(encoding="utf-8")
-  return {state: tuple(categories) for state, categories in json.loads(raw).items()}
+# `ItemInformation.Category1` values by state, carried over from the old FTXTaxProgram's tax_depts.json.
+# Each state's list stands alone: one state adding or dropping a category doesn't touch the others.
+REPORTED_CATEGORIES: Final[dict[str, tuple[str, ...]]] = {
+  "MI": (
+    "21+ Cigarillos Budget",
+    "21+ Little Cigars",
+    "21+ Wraps/Papers",
+    "Bag Tobacco",
+    "Premium Cigar Budget",
+    "Premium Point Cigars",
+    "PremiumCigars",
+    "T21OralTobacco",
+  ),
+  "WI": (
+    "21+ Cigarillos Budget",
+    "21+ Little Cigars",
+    "21+ Wraps/Papers",
+    "Bag Tobacco",
+    "Batteries",
+    "Dispos 0Nic",
+    "Disposable Vapes",
+    "Ecig Coils & Pods",
+    "Ecigarette Accessories",
+    "Prefilled Nicotine Pods",
+    "PreHerb",
+    "PreHerb Controlled",
+    "Premium Cigar Budget",
+    "Premium Point Cigars",
+    "PremiumCigars",
+    "T21OralNicotine",
+    "T21OralTobacco",
+    "Vapor Devices",
+  ),
+  "IA": (
+    "21+ Cigarillos Budget",
+    "21+ Little Cigars",
+    "21+ Wraps/Papers",
+    "Bag Tobacco",
+    "Batteries",
+    "Dispos 0Nic",
+    "Disposable Vapes",
+    "Ecig Coils & Pods",
+    "Ecigarette Accessories",
+    "Prefilled Nicotine Pods",
+    "PreHerb",
+    "PreHerb Controlled",
+    "Premium Cigar Budget",
+    "Premium Point Cigars",
+    "PremiumCigars",
+    "T21OralNicotine",
+    "T21OralTobacco",
+    "Vapor Devices",
+  ),
+  "OH": (
+    "Batteries",
+    "Disposable Vapes",
+    "Ecig Coils & Pods",
+    "Ecigarette Accessories",
+    "Prefilled Nicotine Pods",
+    "Vape Liquid",
+    "Vapor Devices",
+  ),
+}
 
 
 def reported_categories(state: str) -> tuple[str, ...]:
   """The `ItemInformation.Category1` values *state*'s return reports (two-letter code, e.g. "WI").
 
   Anything outside the list is deliberately not reported: verifying item categories is out of the
-  tax job's scope (owner, 2026-10-15). The list carries over from the old FTXTaxProgram.
+  tax job's scope (owner, 2026-10-15).
   """
-  return _tax_depts()[state.upper()]
+  return REPORTED_CATEGORIES[state.upper()]
