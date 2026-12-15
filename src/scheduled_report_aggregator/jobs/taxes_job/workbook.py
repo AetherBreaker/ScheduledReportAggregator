@@ -42,7 +42,7 @@ class TemplateSpec:
 
   state: str
   filename: str
-  live_url: str
+  live_url: str | None  # None: the state publishes no public copy to check against (Wisconsin's sits behind its login)
   header_rows: int
   ignored_sheets: tuple[str, ...] = ()
 
@@ -57,8 +57,11 @@ def template_drift(spec: TemplateSpec) -> list[str]:
   """Differences between the bundled template and the state's live copy, as review warnings.
 
   Never raises: the check informs the reviewer and must not stop a filing, so a failed download
-  becomes a warning too and the job carries on with the bundled copy.
+  becomes a warning too and the job carries on with the bundled copy. Templates with no public copy
+  (`live_url` None) are not checked.
   """
+  if spec.live_url is None:
+    return []
   try:
     with urlopen(Request(spec.live_url, headers={"User-Agent": BROWSER_USER_AGENT}), timeout=30) as response:
       live = load_workbook(BytesIO(response.read()))
@@ -92,12 +95,19 @@ def compare_templates(spec: TemplateSpec, bundled: Workbook, live: Workbook) -> 
   return warnings
 
 
-def write_rows(ws: Worksheet, header: Sequence[str], rows: Iterable[Sequence[CellValue]], number_formats: Sequence[str | None]) -> int:
+def write_rows(
+  ws: Worksheet,
+  header: Sequence[str],
+  rows: Iterable[Sequence[CellValue]],
+  number_formats: Sequence[str | None],
+  data_starts: int = 1,
+) -> int:
   """Write *rows* below *ws*'s header row, starting at the first empty row after it; return how many were written.
 
   The header row is found by its text, not assumed: a layout change in a newer template then fails
   here, loudly, instead of filling the wrong cells. Michigan's uploader stops at the first blank row,
-  so rows go in contiguously.
+  so rows go in contiguously. *data_starts* is how many rows below the header the data begins, for
+  templates whose header carries sub-header rows (Wisconsin's: 3).
   """
   expected = [h.strip() for h in header]
   header_row = next(
@@ -108,7 +118,7 @@ def write_rows(ws: Worksheet, header: Sequence[str], rows: Iterable[Sequence[Cel
     msg = f"sheet {ws.title}: no row reads {expected}; the template's layout has changed"
     raise ValueError(msg)
 
-  first = header_row + 1
+  first = header_row + data_starts
   while ws.cell(first, 1).value not in (None, ""):
     first += 1
 

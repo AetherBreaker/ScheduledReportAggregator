@@ -23,6 +23,7 @@ from pypika import Case, MSSQLQuery, Parameter, Tables, functions as fn
 from pypika.terms import Criterion
 
 # First party imports
+from scheduled_report_aggregator.jobs.taxes_job.categories import reported_categories
 from scheduled_report_aggregator.jobs.taxes_job.workbook import TemplateSpec
 
 if TYPE_CHECKING:
@@ -37,18 +38,7 @@ if TYPE_CHECKING:
 
 __all__ = ["RETURNS", "SECONDARY_WHOLESALER", "UNCLASSIFIED_ACQUIRER", "MichiganReturns", "build_returns"]
 
-# ItemInformation.Category1 values reported to Michigan. Anything else is deliberately not reported;
-# verifying item categories is out of this job's scope (owner, 2026-10-15).
-MI_CATEGORIES = (
-  "21+ Cigarillos Budget",
-  "21+ Little Cigars",
-  "21+ Wraps/Papers",
-  "Bag Tobacco",
-  "Premium Cigar Budget",
-  "Premium Point Cigars",
-  "PremiumCigars",
-  "T21OralTobacco",
-)
+MI_CATEGORIES = reported_categories("MI")  # ItemInformation.Category1 values reported to Michigan
 # ProductLines.ProductLineID values, as stored (varchar, unpadded).
 CIGAR_LINES = ("21", "22", "23", "27", "28")  # premium point, premium, premium budget, little cigars, cigarillos
 OUNCE_LINES = ("18", "19", "20", "24", "31")  # ItemWeight is ounces here; vapor lines keep millilitres in the same column

@@ -68,6 +68,14 @@ class Settings(BaseSettings):
     return self._creds_file_reusable("Warehouse SQL login file not found at expected location", "secrets", "sql_login.json")
 
   @property
+  def tax_stores_file(self) -> Path:
+    """Path to the stores' legal names and FEINs for tax returns (JSON keyed by account number); may not exist.
+
+    Kept under the persisted folder because the values are private and the repository is public.
+    """
+    return self.persisted_dir_loc / "secrets" / "tax_stores.json"
+
+  @property
   def google_api_key_file(self) -> Path:
     """Path to the Google service-account key JSON, erroring if the file is missing."""
     return self._creds_file_reusable(
